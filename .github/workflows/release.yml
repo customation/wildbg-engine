@@ -1,0 +1,96 @@
+# Builds a wildbg engine pack for every platform the app runs on.
+#
+# Simpler than the PureTD workflow: there is no weights export step. wildbg's
+# networks are ONNX files committed to the fork, identical on every platform,
+# so only the executable varies.
+
+name: Build engine packs
+
+on:
+  push:
+    branches: [master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  ENGINE_ID: wildbg
+
+jobs:
+  pack:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest,  target: x86_64-unknown-linux-gnu,  exe: wildbg-engine }
+          - { os: windows-latest, target: x86_64-pc-windows-msvc,    exe: wildbg-engine.exe }
+          - { os: macos-latest,   target: aarch64-apple-darwin,      exe: wildbg-engine }
+          - { os: macos-13,       target: x86_64-apple-darwin,       exe: wildbg-engine }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: wildbg-engine
+
+      - name: Check out the wildbg fork
+        uses: actions/checkout@v4
+        with:
+          repository: customation/wildbg
+          path: wildbg
+
+      - name: Check out the protocol
+        uses: actions/checkout@v4
+        with:
+          repository: customation/backgammon-engine-protocol
+          path: bep
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build
+        working-directory: wildbg-engine
+        run: cargo build --release --target ${{ matrix.target }}
+
+      # wildbg and bep-protocol each decode GnuBG Position IDs independently.
+      # A disagreement would mean evaluating a different board from the one
+      # asked about — a legal position, so nothing would look wrong.
+      - name: Check the two Position ID codecs agree
+        working-directory: wildbg-engine
+        run: cargo test --release --target ${{ matrix.target }}
+
+      - name: Assemble the pack
+        shell: bash
+        working-directory: wildbg-engine
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          pack="pack/${ENGINE_ID}/${version}"
+          mkdir -p "${pack}"
+          cp "target/${{ matrix.target }}/release/${{ matrix.exe }}" "${pack}/"
+          cp ../wildbg/neural-nets/contact.onnx ../wildbg/neural-nets/race.onnx "${pack}/"
+          cat > "${pack}/engine.json" <<JSON
+          {
+            "id": "${ENGINE_ID}",
+            "name": "wildbg",
+            "version": "${version}",
+            "command": "${{ matrix.exe }}",
+            "args": [],
+            "instances": 1
+          }
+          JSON
+          ls -l "${pack}"
+          du -sh "${pack}"
+
+      - name: Check the pack answers the protocol
+        if: matrix.os != 'macos-13'
+        shell: bash
+        working-directory: wildbg-engine
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          python .github/describe_check.py "pack/${ENGINE_ID}/${version}/${{ matrix.exe }}"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wildbg-${{ matrix.target }}
+          path: wildbg-engine/pack

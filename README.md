@@ -1,0 +1,68 @@
+# wildbg-engine
+
+wildbg spoken as a [Backgammon Engine Protocol](https://github.com/customation/backgammon-engine-protocol)
+engine: JSON-RPC 2.0 over stdin/stdout.
+
+## Provenance and licence
+
+The engine is Carsten Wenderdel's [wildbg](https://github.com/carsten-wenderdel/wildbg),
+dual licensed **Apache-2.0 OR MIT**, forked to
+[customation/wildbg](https://github.com/customation/wildbg). Its networks live
+in a separate repository under **CC0-1.0** — public domain — so nothing in this
+pack is encumbered.
+
+This wrapper is MIT.
+
+## What it answers
+
+`describe` reports one level, `1ply`: a single forward pass with no lookahead,
+which is gnubg's 0-ply and XG's 1-ply. As with PureTD, `evaluateCube` is
+deliberately absent from the level's method list — wildbg's networks give the
+six game outcomes and nothing that separates into no-double, take and drop
+equities.
+
+`moveNotation` carries the **resulting Position ID**, not `8/5 6/5`. wildbg
+identifies a play by the position it leads to, and reconstructing notation from
+a board difference is a separate piece of work with its own ways of being
+quietly wrong. An id is exact.
+
+## Size, and why it is what it is
+
+The networks are tiny — `contact.onnx` is 126 KB and `race.onnx` 13 KB, 139 KB
+together. The binary is not: it links `tract`, a general ONNX runtime, and comes
+out around **26 MB**.
+
+That is worth stating plainly because it inverts the obvious expectation. Next
+to it, `puretd-engine` ships a **383 KB** binary with 2 MB of weights — smaller
+in total than wildbg's executable alone — because PureTD's forward pass is
+hand-written C over a flat weights file rather than a general graph interpreter.
+A pack of 26 MB is well over the ~10 MB the engine distribution design assumes,
+so if wildbg is to ship to phones and metered connections the runtime is the
+thing to attack, not the nets.
+
+## Building
+
+Needs the fork checked out beside this repository, plus the protocol:
+
+```
+git clone https://github.com/customation/wildbg
+git clone https://github.com/customation/backgammon-engine-protocol bep
+git clone https://github.com/customation/wildbg-engine
+cd wildbg-engine
+cargo build --release
+```
+
+Then put `contact.onnx` and `race.onnx` beside the binary, or point
+`WILDBG_NETS` at the directory holding them.
+
+## Correctness
+
+wildbg and `bep-protocol` each implement the GnuBG Position ID format
+independently, and nothing else in either project checks one against the other.
+A disagreement would mean this engine evaluated a different board from the one
+the host asked about — a legal position, so nothing would look wrong. `cargo
+test` holds the two codecs against each other.
+
+As a cross-engine check, wildbg and PureTD generate exactly the same number of
+legal plays for the opening position on 3-1, 6-5, 4-2 and 5-5 (16, 7, 18 and 4),
+which is two independently written move generators agreeing.

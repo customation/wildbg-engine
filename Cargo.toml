@@ -1,0 +1,18 @@
+[package]
+name = "wildbg-engine"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "wildbg as a Backgammon Engine Protocol engine: JSON-RPC over stdio"
+
+# wildbg's own evaluator crate, used as a library. Unlike PureTD there is no
+# FFI and no weights conversion — the nets are ONNX, the engine is Rust, and it
+# already speaks GnuBG Position IDs.
+[dependencies]
+bep-protocol = { path = "../bep/protocol-rs" }
+engine = { path = "../wildbg/crates/engine" }
+serde_json = "1"
+
+[profile.release]
+lto = true
+strip = true
