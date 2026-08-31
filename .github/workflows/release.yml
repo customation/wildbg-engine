@@ -90,7 +90,24 @@ jobs:
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           python .github/describe_check.py "pack/${ENGINE_ID}/${version}/${{ matrix.exe }}"
 
+      - name: Make the catalogue release
+        shell: bash
+        working-directory: wildbg-engine
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          python .github/make_release.py \
+            --pack "pack/${ENGINE_ID}/${version}" \
+            --out release \
+            --id "${ENGINE_ID}" \
+            --name "wildbg" \
+            --description "Carsten Wenderdel's neural net engine. Cubeless, one forward pass." \
+            --licence "Apache-2.0 OR MIT" \
+            --source-url "https://github.com/customation/wildbg-engine" \
+            --version "${version}" \
+            --target "${{ matrix.target }}" \
+            --command "${{ matrix.exe }}"
+
       - uses: actions/upload-artifact@v4
         with:
           name: wildbg-${{ matrix.target }}
-          path: wildbg-engine/pack
+          path: wildbg-engine/release
