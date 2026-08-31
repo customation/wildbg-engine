@@ -36,9 +36,20 @@ That is worth stating plainly because it inverts the obvious expectation. Next
 to it, `puretd-engine` ships a **383 KB** binary with 2 MB of weights — smaller
 in total than wildbg's executable alone — because PureTD's forward pass is
 hand-written C over a flat weights file rather than a general graph interpreter.
-A pack of 26 MB is well over the ~10 MB the engine distribution design assumes,
-so if wildbg is to ship to phones and metered connections the runtime is the
-thing to attack, not the nets.
+
+Separate the two numbers, though, because they lead to different conclusions.
+Compiled code compresses well, so the packs CI publishes are:
+
+| pack | download | on disk |
+|---|---|---|
+| wildbg | 6.8 – 8.5 MB | ~26 MB |
+| PureTD | 2.1 MB | ~2.4 MB |
+
+So the download sits inside the ~10 MB the engine distribution design assumes —
+it is the installed footprint that is an order of magnitude heavier, and engines
+accumulate on disk as versions add up. wildbg is shippable as it stands; the
+runtime is worth attacking for the space it occupies rather than for the time it
+takes to fetch.
 
 ## Building
 
