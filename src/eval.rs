@@ -23,6 +23,7 @@ use bep_protocol::contract::{
 };
 use bep_protocol::gnubg_ids::{decode_position_id, position_id_storage_base64, Board, MatchContext};
 use janowski_cube::bep as cube;
+use logic::bg_move::BgMove;
 use engine::composite::CompositeEvaluator;
 use engine::dice::Dice;
 use engine::evaluator::Evaluator;
@@ -133,12 +134,7 @@ impl Engine {
                     evaluation_engine_id: 0,
                     plies: 1,
                     rank: rank as i32 + 1,
-                    // wildbg identifies a play by the position it leads to
-                    // rather than by notation, and inventing a notation from a
-                    // board difference is a separate piece of work with its own
-                    // ways of being subtly wrong. The resulting id is exact and
-                    // is what a host can act on.
-                    move_notation: resulting.position_id(),
+                    move_notation: notation(&position, resulting, &dice),
                     equity: *equity,
                     error_vs_best: best_equity - *equity,
                     win_prob: ours.win() as f64,
@@ -153,6 +149,34 @@ impl Engine {
 
         Ok(MovesEvaluation { die1, die2, alternatives })
     }
+}
+
+/// Notation tokens, as every GammonBase evaluator writes them.
+const BAR: &str = "bar";
+const OFF: &str = "off";
+/// wildbg's `MoveDetail` numbers the bar 25 and bearing off 0.
+const BAR_PIP: usize = 25;
+const OFF_PIP: usize = 0;
+
+/// The play that turns `before` into `after`, one part per checker movement:
+/// `8/5 6/5`, `bar/20`, `6/off`.
+///
+/// wildbg identifies a play by the position it leads to; `BgMove` is its own
+/// reconstruction of the checker movements, the one its web API answers with.
+/// `after` is as `all_positions_after_moving` returns it, already switched to
+/// the opponent's side, so it is switched back before the two are compared.
+fn notation(before: &Position, after: &Position, dice: &Dice) -> String {
+    let point = |pip: usize| match pip {
+        BAR_PIP => BAR.to_string(),
+        OFF_PIP => OFF.to_string(),
+        pip => pip.to_string(),
+    };
+    BgMove::new(before, &after.sides_switched(), dice)
+        .into_details()
+        .iter()
+        .map(|detail| format!("{}/{}", point(detail.from()), point(detail.to())))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// The same six outcomes, seen from the other side of the board.
@@ -260,6 +284,60 @@ mod tests {
                 "bep-protocol does not round-trip {id}"
             );
         }
+    }
+
+    /// A play is written as checker movements, in the shape the gnubg
+    /// evaluator writes them, and every legal play of a roll gets a distinct
+    /// one that leads to a distinct position.
+    #[test]
+    fn plays_are_written_as_checker_movements() {
+        use super::notation;
+        use engine::dice::Dice;
+        use std::collections::HashSet;
+
+        let opening = Position::from_id(OPENING);
+        let dice = Dice::new(3, 1);
+        let written: Vec<String> = opening
+            .all_positions_after_moving(&dice)
+            .iter()
+            .map(|after| notation(&opening, after, &dice))
+            .collect();
+        assert!(written.iter().any(|n| n == "8/5 6/5"), "{written:?}");
+        assert_eq!(written.iter().collect::<HashSet<_>>().len(), written.len());
+
+        let doubles = Dice::new(6, 6);
+        for after in opening.all_positions_after_moving(&doubles) {
+            let n = notation(&opening, &after, &doubles);
+            assert_eq!(n.split(' ').count(), 4, "{n}");
+        }
+    }
+
+    /// Entering from the bar and bearing off use the words, not wildbg's
+    /// internal 25 and 0.
+    #[test]
+    fn the_bar_and_bearing_off_are_named() {
+        use super::notation;
+        use engine::dice::Dice;
+        use engine::pos;
+
+        let on_the_bar = pos!(x 25:1, 6:2; o 1:2);
+        let dice = Dice::new(2, 1);
+        let written: Vec<String> = on_the_bar
+            .all_positions_after_moving(&dice)
+            .iter()
+            .map(|after| notation(&on_the_bar, after, &dice))
+            .collect();
+        assert!(written.iter().all(|n| n.starts_with("bar/")), "{written:?}");
+
+        let bearing_off = pos!(x 2:1, 1:1; o 24:2);
+        let mut written: Vec<String> = bearing_off
+            .all_positions_after_moving(&dice)
+            .iter()
+            .map(|after| notation(&bearing_off, after, &dice))
+            .collect();
+        written.sort();
+        // Both checkers off, or the back one stepped down and one borne off.
+        assert_eq!(written, ["2/1 1/off", "2/off 1/off"]);
     }
 
     /// The opening position is symmetric, so both sides hold fifteen checkers

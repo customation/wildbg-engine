@@ -33,10 +33,10 @@ Kazaross-XG2 match equity table for match play:
 These are **wildbg's probabilities with Janowski cube mathematics**; wildbg has
 no cube of its own.
 
-`moveNotation` carries the **resulting Position ID**, not `8/5 6/5`. wildbg
-identifies a play by the position it leads to, and reconstructing notation from
-a board difference is a separate piece of work with its own ways of being
-quietly wrong. An id is exact.
+`moveNotation` is the play as checker movements — `8/5 6/5`, `bar/20`,
+`6/off` — one part per movement, the shape every GammonBase evaluator writes.
+wildbg identifies a play by the position it leads to; the movements are its own
+reconstruction (`logic::bg_move::BgMove`), the one its web API answers with.
 
 ## Size, and why it is what it is
 

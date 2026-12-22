@@ -417,6 +417,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f9f8bd3e56ce4dfc153cf470fffbfa98c7620958b312ca5c3a4b8d5181fd13c6"
 
 [[package]]
+name = "logic"
+version = "0.3.1-pre"
+dependencies = [
+ "engine",
+]
+
+[[package]]
 name = "maplit"
 version = "1.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1204,11 +1211,12 @@ dependencies = [
 
 [[package]]
 name = "wildbg-engine"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "bep-protocol",
  "engine",
  "janowski-cube",
+ "logic",
  "serde_json",
 ]
 
