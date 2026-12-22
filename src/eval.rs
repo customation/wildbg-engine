@@ -8,11 +8,21 @@
 //! SWITCHED to the opponent's view, so a candidate's evaluation is from the
 //! side that did not move and everything has to be turned back around before it
 //! is ranked or reported.
+//!
+//! wildbg's networks say how a position ends when it is played out without the
+//! doubling cube. Everything about the cube — the cubeful equity of a position,
+//! the no-double / take / pass equities of a cube decision, and the equity a
+//! play is ranked by under a cube and a match score — is the `janowski-cube`
+//! crate's mathematics applied to those probabilities. Results are therefore
+//! "wildbg's probabilities with Janowski cube mathematics".
 
 use std::path::PathBuf;
 
-use bep_protocol::contract::{MoveAnalysis, MoveHint, MovesEvaluation, PositionEvaluation};
-use bep_protocol::gnubg_ids::position_id_storage_base64;
+use bep_protocol::contract::{
+    CubeEvaluation, MoveAnalysis, MoveHint, MovesEvaluation, PositionEvaluation,
+};
+use bep_protocol::gnubg_ids::{decode_position_id, position_id_storage_base64, Board, MatchContext};
+use janowski_cube::bep as cube;
 use engine::composite::CompositeEvaluator;
 use engine::dice::Dice;
 use engine::evaluator::Evaluator;
@@ -53,16 +63,31 @@ impl Engine {
         Ok(Self { evaluator })
     }
 
-    pub fn evaluate_position(&self, position_id: &str) -> Result<PositionEvaluation, String> {
-        let position = Position::from_id(position_id);
-        let p = self.evaluator.eval(&position);
-        Ok(to_contract(&p))
+    pub fn evaluate_position(
+        &self,
+        position_id: &str,
+        board: &Board,
+        context: &MatchContext,
+    ) -> Result<PositionEvaluation, String> {
+        let p = self.evaluator.eval(&Position::from_id(position_id));
+        cube::position_evaluation(&for_cube(&p)?, board, context).map_err(|e| e.to_string())
+    }
+
+    pub fn evaluate_cube(
+        &self,
+        position_id: &str,
+        board: &Board,
+        context: &MatchContext,
+    ) -> Result<CubeEvaluation, String> {
+        let p = self.evaluator.eval(&Position::from_id(position_id));
+        cube::cube_evaluation(&for_cube(&p)?, board, context).map_err(|e| e.to_string())
     }
 
     pub fn evaluate_moves(
         &self,
         position_id: &str,
         match_id: &str,
+        context: &MatchContext,
         die1: i32,
         die2: i32,
     ) -> Result<MovesEvaluation, String> {
@@ -78,14 +103,17 @@ impl Engine {
             return Err("no legal play for these dice".to_string());
         }
 
-        let mut scored: Vec<(f32, Probabilities, Position)> = self
-            .evaluator
-            .eval_batch(candidates)
-            .into_iter()
-            // Negated because the probabilities describe the opponent's
-            // prospects; the mover's equity is the opposite of theirs.
-            .map(|(pos, p)| (-p.equity(), p, pos))
-            .collect();
+        let mut scored: Vec<(f64, Probabilities, Position)> = Vec::new();
+        for (resulting, p) in self.evaluator.eval_batch(candidates) {
+            // The probabilities and the resulting board are both the
+            // opponent's, who is now on roll. The play is worth what that
+            // leaves them — cube, score and all — negated.
+            let board = decode_position_id(&resulting.position_id())
+                .map_err(|e| format!("wildbg produced an unreadable position: {e}"))?;
+            let equity = cube::equity_after_move(&for_cube(&p)?, &board, context)
+                .map_err(|e| e.to_string())?;
+            scored.push((equity, p, resulting));
+        }
         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
 
         let best_equity = scored[0].0;
@@ -111,8 +139,8 @@ impl Engine {
                     // ways of being subtly wrong. The resulting id is exact and
                     // is what a host can act on.
                     move_notation: resulting.position_id(),
-                    equity: *equity as f64,
-                    error_vs_best: (best_equity - *equity) as f64,
+                    equity: *equity,
+                    error_vs_best: best_equity - *equity,
                     win_prob: ours.win() as f64,
                     win_gammon: (ours.win_gammon + ours.win_bg) as f64,
                     win_backgammon: ours.win_bg as f64,
@@ -139,24 +167,37 @@ fn invert(p: &Probabilities) -> Probabilities {
     }
 }
 
-/// wildbg's six outcomes as the contract's five fields.
+/// wildbg's six outcomes as the five nested probabilities the cube
+/// mathematics takes.
 ///
-/// The contract nests them: `winGammon` counts every gammon including
-/// backgammons, and `winProb` counts every win. wildbg keeps them disjoint, so
-/// the wider categories are sums rather than direct copies — treating them as
-/// direct copies understates gammon rates, which is exactly the kind of error
-/// that looks plausible on screen.
-fn to_contract(p: &Probabilities) -> PositionEvaluation {
-    PositionEvaluation {
-        equity: p.equity() as f64,
-        // Cubeless: this level has no cube model, and repeating the cubeless
-        // number under a cubeful name would be a claim rather than a value.
-        cubeful_equity: p.equity() as f64,
-        win_prob: p.win() as f64,
-        win_gammon: (p.win_gammon + p.win_bg) as f64,
-        win_backgammon: p.win_bg as f64,
-        lose_gammon: (p.lose_gammon + p.lose_bg) as f64,
-        lose_backgammon: p.lose_bg as f64,
+/// Nested means `win_gammon` counts every gammon including backgammons, and
+/// `win` counts every win. wildbg keeps them disjoint, so the wider categories
+/// are sums rather than direct copies — treating them as direct copies
+/// understates gammon rates, which is exactly the kind of error that looks
+/// plausible on screen.
+fn for_cube(p: &Probabilities) -> Result<janowski_cube::Probabilities, String> {
+    janowski_cube::Probabilities::new(
+        unit(p.win()),
+        unit(p.win_gammon + p.win_bg),
+        unit(p.win_bg),
+        unit(p.lose_gammon + p.lose_bg),
+        unit(p.lose_bg),
+    )
+    .map_err(|e| format!("the network's output is not usable: {e}"))
+}
+
+/// Single-precision sums of outcomes that add up to one can land a rounding
+/// error outside 0..1. Anything further out is the network's fault and is left
+/// for the cube mathematics to refuse.
+fn unit(probability: f32) -> f64 {
+    const ROUNDING: f64 = 1e-5;
+    let value = f64::from(probability);
+    if (-ROUNDING..0.0).contains(&value) {
+        0.0
+    } else if value > 1.0 && value <= 1.0 + ROUNDING {
+        1.0
+    } else {
+        value
     }
 }
 

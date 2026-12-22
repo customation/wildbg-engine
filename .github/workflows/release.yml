@@ -38,7 +38,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest,  target: x86_64-unknown-linux-gnu,  exe: wildbg-engine }
+          - { os: ubuntu-24.04,    target: x86_64-unknown-linux-gnu,  exe: wildbg-engine }
           - { os: windows-latest, target: x86_64-pc-windows-msvc,    exe: wildbg-engine.exe }
           - { os: macos-latest,   target: aarch64-apple-darwin,      exe: wildbg-engine }
           # NO macos-x86_64. pglite-oxide has no Apple-Intel ahead-of-time
@@ -173,7 +173,7 @@ jobs:
             --out release \
             --id "${ENGINE_ID}" \
             --name "wildbg" \
-            --description "Carsten Wenderdel's neural net engine. Cubeless, one forward pass." \
+            --description "Carsten Wenderdel's neural net engine, one forward pass. Cube decisions by Janowski's model." \
             --licence "Apache-2.0 OR MIT" \
             --source-url "https://github.com/customation/wildbg-engine" \
             --version "${version}" \

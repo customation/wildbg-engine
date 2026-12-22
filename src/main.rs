@@ -50,11 +50,13 @@ fn describe() -> Describe {
             display_name: Some("wildbg".to_string()),
             ply_depth: Some(1),
             rollout: None,
-            // Cubeless, like PureTD: wildbg's networks give the six game
-            // outcomes, and no-double / take / drop equities are not among
-            // them. Named rather than left to be discovered from an error.
+            // Named explicitly, so a host is told what this engine answers
+            // instead of discovering it from an error. The cube in every one
+            // of them is Janowski's mathematics over the networks'
+            // probabilities (see eval.rs); wildbg has no cube of its own.
             methods: Some(vec![
                 methods::EVALUATE_POSITION.to_string(),
+                methods::EVALUATE_CUBE.to_string(),
                 methods::EVALUATE_MOVES.to_string(),
                 methods::ANALYZE_MOVE.to_string(),
             ]),
@@ -66,14 +68,16 @@ fn describe() -> Describe {
 }
 
 fn handle(engine: &Engine, method: &str, params: &EvaluateParams, id: &Value) -> Value {
-    // Decoded here purely to reject a malformed id with the protocol's own
-    // error before wildbg sees it; the evaluator parses the id itself.
-    if let Err(e) = decode_position_id(&params.position_id) {
-        return jsonrpc::error(Some(id), error_codes::INVALID_ID, &e.to_string());
-    }
-    if let Err(e) = decode_match_id(&params.match_id) {
-        return jsonrpc::error(Some(id), error_codes::INVALID_ID, &e.to_string());
-    }
+    // wildbg parses the position id itself for the networks; the decoded
+    // board and match id are what the cube mathematics works from.
+    let board = match decode_position_id(&params.position_id) {
+        Ok(board) => board,
+        Err(e) => return jsonrpc::error(Some(id), error_codes::INVALID_ID, &e.to_string()),
+    };
+    let context = match decode_match_id(&params.match_id) {
+        Ok(context) => context,
+        Err(e) => return jsonrpc::error(Some(id), error_codes::INVALID_ID, &e.to_string()),
+    };
     if params.level != LEVEL_1PLY {
         return jsonrpc::error(
             Some(id),
@@ -84,14 +88,17 @@ fn handle(engine: &Engine, method: &str, params: &EvaluateParams, id: &Value) ->
 
     let result = match method {
         methods::EVALUATE_POSITION => engine
-            .evaluate_position(&params.position_id)
+            .evaluate_position(&params.position_id, &board, &context)
+            .and_then(|e| serde_json::to_value(e).map_err(|e| e.to_string())),
+        methods::EVALUATE_CUBE => engine
+            .evaluate_cube(&params.position_id, &board, &context)
             .and_then(|e| serde_json::to_value(e).map_err(|e| e.to_string())),
         methods::EVALUATE_MOVES | methods::ANALYZE_MOVE => {
             let (Some(die1), Some(die2)) = (params.die1, params.die2) else {
                 return jsonrpc::error(Some(id), codes::INVALID_PARAMS, "die1 and die2 are required");
             };
             let (die1, die2) = if die1 <= die2 { (die1, die2) } else { (die2, die1) };
-            match engine.evaluate_moves(&params.position_id, &params.match_id, die1, die2) {
+            match engine.evaluate_moves(&params.position_id, &params.match_id, &context, die1, die2) {
                 Err(e) => Err(e),
                 Ok(moves) => {
                     if method == methods::EVALUATE_MOVES {
@@ -105,9 +112,6 @@ fn handle(engine: &Engine, method: &str, params: &EvaluateParams, id: &Value) ->
                 }
             }
         }
-        methods::EVALUATE_CUBE => Err("this engine does not answer cube decisions; \
-             describe lists the methods this level supports"
-            .to_string()),
         _ => unreachable!("dispatch matches evaluation methods only"),
     };
 

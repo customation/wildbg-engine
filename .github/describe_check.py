@@ -15,6 +15,38 @@ import sys
 # The opening position and a money-game match id.
 OPENING_POSITION = "4HPwATDgc/ABMA"
 MONEY_MATCH = "MIEFAAAAAAAA"
+# The first game of a 7-point match, cube in the middle.
+SEVEN_POINT_MATCH = "cAngAAAAAAAE"
+
+EVALUATE_CUBE = "evaluateCube"
+# contract.rs: cube_action::NO_DOUBLE
+NO_DOUBLE = 0
+
+
+def cube_at_the_opening(proc, request_id, match_id, name):
+    """Nobody doubles the opening position, at any score. An engine whose cube
+    arithmetic is missing or miswired does not agree."""
+    send(
+        proc,
+        {
+            "jsonrpc": "2.0",
+            "id": request_id,
+            "method": EVALUATE_CUBE,
+            "params": {"positionId": OPENING_POSITION, "matchId": match_id, "level": "1ply"},
+        },
+    )
+    reply = read(proc)
+    if "error" in reply:
+        raise SystemExit(f"{EVALUATE_CUBE} ({name}) failed: {reply['error']}")
+    cube = reply["result"]
+    print(
+        f"opening cube ({name}): no double={cube['NoDoubleEquity']:+.4f} "
+        f"double/take={cube['TakeEquity']:+.4f} action={cube['RecommendedAction']}"
+    )
+    if cube["RecommendedAction"] != NO_DOUBLE or cube["TooGoodToDouble"]:
+        raise SystemExit(f"the engine wants to double the opening position ({name})")
+    if not cube["TakeEquity"] < cube["NoDoubleEquity"] < cube["DropEquity"] == 1.0:
+        raise SystemExit(f"the opening's cube equities are out of order ({name}): {cube}")
 
 
 def send(proc, obj):
@@ -80,7 +112,12 @@ def main() -> int:
     if not 0.45 < ev["WinProb"] < 0.60:
         raise SystemExit(f"opening win probability {ev['WinProb']} is not credible")
 
-    send(proc, {"jsonrpc": "2.0", "id": 3, "method": "shutdown"})
+    if EVALUATE_CUBE not in result["levels"][0]["methods"]:
+        raise SystemExit(f"the level does not declare {EVALUATE_CUBE}")
+    cube_at_the_opening(proc, 3, MONEY_MATCH, "money")
+    cube_at_the_opening(proc, 4, SEVEN_POINT_MATCH, "7-point match")
+
+    send(proc, {"jsonrpc": "2.0", "id": 5, "method": "shutdown"})
     read(proc)
     proc.wait(timeout=30)
     if proc.returncode != 0:

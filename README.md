@@ -16,10 +16,22 @@ This wrapper is MIT.
 ## What it answers
 
 `describe` reports one level, `1ply`: a single forward pass with no lookahead,
-which is gnubg's 0-ply and XG's 1-ply. As with PureTD, `evaluateCube` is
-deliberately absent from the level's method list — wildbg's networks give the
-six game outcomes and nothing that separates into no-double, take and drop
-equities.
+which is gnubg's 0-ply and XG's 1-ply.
+
+wildbg's networks give the six ways a game can end when it is played out
+without the doubling cube. Everything about the cube is computed from those by
+the [`janowski-cube`](https://github.com/customation/backgammon-engine-protocol/tree/main/janowski-cube)
+crate — Janowski's model for money play, and the same interpolation over the
+Kazaross-XG2 match equity table for match play:
+
+- `evaluateCube` answers with no-double, double/take and double/pass equities
+  and the cube action, at any score up to 25-away;
+- `evaluatePosition` reports the cubeful equity alongside the cubeless one;
+- `evaluateMoves` and `analyzeMove` rank plays by what they are worth under
+  the cube and the score in the match id.
+
+These are **wildbg's probabilities with Janowski cube mathematics**; wildbg has
+no cube of its own.
 
 `moveNotation` carries the **resulting Position ID**, not `8/5 6/5`. wildbg
 identifies a play by the position it leads to, and reconstructing notation from
