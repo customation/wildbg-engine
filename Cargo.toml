@@ -1,6 +1,6 @@
 [package]
 name = "wildbg-engine"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 license = "MIT"
 description = "wildbg as a Backgammon Engine Protocol engine: JSON-RPC over stdio"

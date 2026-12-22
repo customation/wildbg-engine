@@ -98,18 +98,17 @@ fn handle(engine: &Engine, method: &str, params: &EvaluateParams, id: &Value) ->
                 return jsonrpc::error(Some(id), codes::INVALID_PARAMS, "die1 and die2 are required");
             };
             let (die1, die2) = if die1 <= die2 { (die1, die2) } else { (die2, die1) };
-            match engine.evaluate_moves(&params.position_id, &params.match_id, &context, die1, die2) {
-                Err(e) => Err(e),
-                Ok(moves) => {
-                    if method == methods::EVALUATE_MOVES {
-                        serde_json::to_value(moves).map_err(|e| e.to_string())
-                    } else {
-                        match eval::analysis_for(moves, params.played_move.as_deref()) {
-                            Some(a) => serde_json::to_value(a).map_err(|e| e.to_string()),
-                            None => Err("no legal play to analyse".to_string()),
-                        }
-                    }
-                }
+            if method == methods::EVALUATE_MOVES {
+                engine
+                    .evaluate_moves(&params.position_id, &params.match_id, &context, die1, die2)
+                    .and_then(|moves| serde_json::to_value(moves).map_err(|e| e.to_string()))
+            } else {
+                let Some(played) = params.played_move.as_deref() else {
+                    return jsonrpc::error(Some(id), codes::INVALID_PARAMS, "analyzeMove requires a move");
+                };
+                engine
+                    .analyze_move(&params.position_id, &board, &params.match_id, &context, die1, die2, played)
+                    .and_then(|analysis| serde_json::to_value(analysis).map_err(|e| e.to_string()))
             }
         }
         _ => unreachable!("dispatch matches evaluation methods only"),

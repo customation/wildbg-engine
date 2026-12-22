@@ -22,6 +22,7 @@ use bep_protocol::contract::{
     CubeEvaluation, MoveAnalysis, MoveHint, MovesEvaluation, PositionEvaluation,
 };
 use bep_protocol::gnubg_ids::{decode_position_id, position_id_storage_base64, Board, MatchContext};
+use bep_protocol::notation as played_notation;
 use janowski_cube::bep as cube;
 use logic::bg_move::BgMove;
 use engine::composite::CompositeEvaluator;
@@ -92,6 +93,53 @@ impl Engine {
         die1: i32,
         die2: i32,
     ) -> Result<MovesEvaluation, String> {
+        let ranked = self.ranked(position_id, match_id, context, die1, die2)?;
+        Ok(MovesEvaluation {
+            die1,
+            die2,
+            alternatives: ranked.into_iter().map(|(hint, _)| hint).collect(),
+        })
+    }
+
+    /// The played move beside the best one. The played move is found by the
+    /// position it leads to, not by its text: the same play is written many
+    /// ways, and a text that merely fails to match must not be mistaken for
+    /// some other move.
+    #[allow(clippy::too_many_arguments)]
+    pub fn analyze_move(
+        &self,
+        position_id: &str,
+        board: &Board,
+        match_id: &str,
+        context: &MatchContext,
+        die1: i32,
+        die2: i32,
+        played: &str,
+    ) -> Result<MoveAnalysis, String> {
+        let ranked = self.ranked(position_id, match_id, context, die1, die2)?;
+        let reached = played_notation::other_side(
+            &played_notation::apply(board, played)
+                .map_err(|e| format!("played move {played:?}: {e}"))?,
+        );
+        let best = ranked.first().map(|(hint, _)| hint.clone()).ok_or("no legal play to analyse")?;
+        let played = ranked
+            .iter()
+            .find(|(_, resulting)| *resulting == reached)
+            .map(|(hint, _)| hint.clone())
+            .ok_or_else(|| format!("{played:?} is not a legal play of {die1}-{die2} in {position_id}"))?;
+        Ok(MoveAnalysis { played, best })
+    }
+
+    /// Every legal play, best first, each with the position it leads to as
+    /// the opponent sees it.
+    fn ranked(
+        &self,
+        position_id: &str,
+        match_id: &str,
+        context: &MatchContext,
+        die1: i32,
+        die2: i32,
+    ) -> Result<Vec<(MoveHint, Board)>, String> {
         if !(1..=6).contains(&die1) || !(1..=6).contains(&die2) {
             return Err(format!("dice {die1}-{die2} are not both 1..6"));
         }
@@ -104,7 +152,7 @@ impl Engine {
             return Err("no legal play for these dice".to_string());
         }
 
-        let mut scored: Vec<(f64, Probabilities, Position)> = Vec::new();
+        let mut scored: Vec<(f64, Probabilities, Position, Board)> = Vec::new();
         for (resulting, p) in self.evaluator.eval_batch(candidates) {
             // The probabilities and the resulting board are both the
             // opponent's, who is now on roll. The play is worth what that
@@ -113,7 +161,7 @@ impl Engine {
                 .map_err(|e| format!("wildbg produced an unreadable position: {e}"))?;
             let equity = cube::equity_after_move(&for_cube(&p)?, &board, context)
                 .map_err(|e| e.to_string())?;
-            scored.push((equity, p, resulting));
+            scored.push((equity, p, resulting, board));
         }
         scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
 
@@ -121,12 +169,12 @@ impl Engine {
         let storage_id = position_id_storage_base64(position_id).unwrap_or_default();
         let evaluated_utc = now_utc();
 
-        let alternatives = scored
+        Ok(scored
             .iter()
             .enumerate()
-            .map(|(rank, (equity, p, resulting))| {
+            .map(|(rank, (equity, p, resulting, board))| {
                 let ours = invert(p);
-                MoveHint {
+                let hint = MoveHint {
                     gnubg_position_id: storage_id.clone(),
                     gnubg_match_id: match_id.to_string(),
                     die1,
@@ -143,11 +191,10 @@ impl Engine {
                     lose_gammon: (ours.lose_gammon + ours.lose_bg) as f64,
                     lose_backgammon: ours.lose_bg as f64,
                     evaluated_utc: evaluated_utc.clone(),
-                }
+                };
+                (hint, *board)
             })
-            .collect();
-
-        Ok(MovesEvaluation { die1, die2, alternatives })
+            .collect())
     }
 }
 
@@ -223,15 +270,6 @@ fn unit(probability: f32) -> f64 {
     } else {
         value
     }
-}
-
-pub fn analysis_for(moves: MovesEvaluation, played: Option<&str>) -> Option<MoveAnalysis> {
-    let best = moves.alternatives.first()?.clone();
-    let played = played
-        .and_then(|notation| moves.alternatives.iter().find(|h| h.move_notation == notation))
-        .cloned()
-        .unwrap_or_else(|| best.clone());
-    Some(MoveAnalysis { played, best })
 }
 
 fn now_utc() -> String {
